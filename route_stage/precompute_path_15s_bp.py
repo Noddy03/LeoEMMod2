@@ -76,7 +76,7 @@ prew_g2=-1
 # what satellites are currently covering user 1 and user 2
 satellites_in_view1 = []
 satellites_in_view2 = []
-
+HANDOVER_DELAY=0.03
 
 L = getCoverageLimitL(elevation, depression, 550 * 10 ** 3)
 # start generating the desired path between two test locations
@@ -156,6 +156,7 @@ for current_cycle in range(1, cycles + 1):
             elif pathExists(test_1_gateway[1], min_test_2_gateway[1], G):
                 test_2_gateway = min_test_2_gateway
                 counter2 = 15
+                
             # update both sides' gws, as there are no other choice remaining
             else:
                 test_1_gateway = min_test_1_gateway
@@ -183,6 +184,12 @@ for current_cycle in range(1, cycles + 1):
 
         print("gw1:", test_1_gateway[1])
         print("gw2:", test_2_gateway[1])
+        ho1=0
+        ho2=0
+        if test_1_gateway_pervious[1]!= -1 and test_1_gateway_pervious[1]!=test_1_gateway[1]:
+            ho1=1
+        if test_2_gateway_pervious[1]!= -1 and test_2_gateway_pervious[1] !=test_2_gateway[1]:
+            ho2=1
         # some updates
         test_1_gateway_pervious = test_1_gateway
         test_2_gateway_pervious = test_2_gateway
@@ -208,9 +215,18 @@ for current_cycle in range(1, cycles + 1):
         routing_path.insert(0, -1)
         routing_path.append(-2)
         delay_sum = sum(node_delay)
+        if ho1==ho2==1: 
+            delay_sum+= 2*HANDOVER_DELAY
+            node_delay[0]+=2*HANDOVER_DELAY
+        else:
+            if ho1==1 or ho2==1: 
+                delay_sum+=HANDOVER_DELAY
+                node_delay[0]+=HANDOVER_DELAY
+        is_handover= (ho1==1) or (ho2==1) 
+        ho1=0
+        ho2=0 
         node_num += 2
         node_nums.append(node_num)
-        is_handover = (test_1_gateway[1] != prew_g1) or (test_2_gateway[1] != prew_g2)
         gw1_id = test_1_gateway[1]
         gw2_id = test_2_gateway[1]
         gw1_cbf = (cbf_positions[gw1_id][0][0][current_cycle - 1], cbf_positions[gw1_id][0][1][current_cycle - 1], cbf_positions[gw1_id][0][2][current_cycle - 1])
