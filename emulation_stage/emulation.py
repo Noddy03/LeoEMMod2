@@ -352,8 +352,8 @@ def update_precomputed_link(link_info_all_cycles, net):
                 
         # since there can be multiple intermediate nodes experiencing handovers, using multithreading to simulate those
         # handovers in parallel (more authentic)
-        out("cycle %s: intermediate handover nodes:" % index, handover_nodes_group1 + handover_nodes_group2)
-        out("cycle %s: end handover nodes:" % index, end_handover_nodes)
+        print("cycle %s: intermediate handover nodes:" % index, handover_nodes_group1 + handover_nodes_group2)
+        print("cycle %s: end handover nodes:" % index, end_handover_nodes)
 
         # send delayed handover report here
         if handover_nodes_group1 or handover_nodes_group2 or end_handover_nodes:
