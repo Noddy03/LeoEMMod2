@@ -46,7 +46,7 @@ if len(sys.argv) != 2:
 intermediate_hop_num = 0
 frame_length = 1
 path_info_file = sys.argv[1]
-
+LINK_BREAK_DELAY=0.025
 last_routing_path = ["NULL"]
 current_routing_path = ["NULL"]
 last_node_delay = ["NULL"]
@@ -89,6 +89,7 @@ def simulate_link_break(net_and_node_i):
         i = net_and_node_i[1]
         subprocess.run(["echo", "UNIX TIME: %s: intermediate handover triggered!" % str(time.time())], stdout=kernel_output)
         net.configLinkStatus('s%s' % (i), 's%s' % (i + 1), 'down')
+        time.sleep(LINK_BREAK_DELAY)
         net.configLinkStatus('s%s' % (i), 's%s' % (i + 1), 'up')
     except Exception as e:
         print("failed to simulate intermediate handover:", e)
@@ -182,16 +183,37 @@ class MyTopo( Topo ):
     bw: the bandwidth value in Mbps (int)
     delay: the one-way delay value (e.x. '5ms'; string)
 '''
-def set_link_properties(net, node1, node2, bw, delay, max_queue_size=switch_queue_size):
+def set_link_properties(net, node1, node2, bw, delay, max_queue_size=switch_queue_size, jitter_ms=1.0, loss_pct=0.1, gemodel=None):
     hop_a = net.getNodeByName(node1)
     hop_b = net.getNodeByName(node2)
     interfaces = hop_a.connectionsTo(hop_b)
-    src_intf = interfaces[0][0]
-    dst_intf = interfaces[0][1]
-    src_intf.config(bw = bw, delay = delay, max_queue_size=switch_queue_size, smooth_change = True)
-    dst_intf.config(bw = bw, delay = delay, max_queue_size=switch_queue_size, smooth_change = True)
+    if not interfaces:
+        return
 
+    delay_ms = float(str(delay).replace("ms", "").replace("s", "")) * (1.0 if "ms" in str(delay) else 1000.0)
+    bw = max(float(bw), 0.1)
+    jitter_ms = max(float(jitter_ms), 0.0)
+    loss_pct = max(float(loss_pct), 0.0)
+    burst = max(int(bw * 1e6 * 0.002 / 8), 15000)
 
+    # Dimensionamento indicativo della coda in byte (~50 ms di banda, almeno 60 KB)
+    limit_bytes = max(int(bw * 1e6 * 0.05 / 8), 60000)
+
+    netem_loss = f"loss gemodel {gemodel}" if gemodel else f"loss {loss_pct}%"
+    netem_jitter = f"{jitter_ms}ms distribution normal" if jitter_ms > 0 else ""
+
+    for intf in (interfaces[0][0], interfaces[0][1]):
+        name = intf.name
+        subprocess.run(f"tc qdisc replace dev {name} root handle 1: htb default 10".split(), check=False)
+        subprocess.run(
+            f"tc class replace dev {name} parent 1: classid 1:10 htb rate {bw}mbit ceil {bw}mbit burst {burst} cburst {burst}".split(),
+            check=False,
+        )
+        cmd = (
+            f"tc qdisc replace dev {name} parent 1:10 handle 10: netem "
+            f"delay {delay_ms}ms {netem_jitter} limit {limit_bytes} {netem_loss}"
+        )
+        subprocess.run(" ".join(cmd.split()).split(), check=False)
 def initialize_link(net):
     # assign a reasonable bandwidth and a negligible delay (since not start yet) to links
     for i in range (intermediate_hop_num - 1):
@@ -305,6 +327,9 @@ def update_precomputed_link(link_info_all_cycles, net):
         node_num = link_info_all_cycles[index][2]
         node_delay = link_info_all_cycles[index][3]
         delay_sum = link_info_all_cycles[index][4]
+        cycle_bw = link_info_all_cycles[index][5] if len(link_info_all_cycles[index]) > 5 else bent_pipe_link_bandwidth
+        cycle_jitter = link_info_all_cycles[index][6] if len(link_info_all_cycles[index]) > 6 else 1.0
+        cycle_loss = link_info_all_cycles[index][7] if len(link_info_all_cycles[index]) > 7 else 0.1
         net.configLinkStatus('s0', 's1', 'up')
 
         # update the topology (i.e. routing path) accordingly
@@ -367,11 +392,17 @@ def update_precomputed_link(link_info_all_cycles, net):
         with concurrent.futures.ThreadPoolExecutor(max_workers=100) as executor: 
             executor.map(simulate_dish_gateway_sat_handover, end_handover_nodes)
 
-        # "handoff" process almost done: update the test locations' gateways (i.e. the delay and bandwidth between the ground and the gateway)
+       # "handoff" process almost done: update the test locations' gateways (i.e. the delay and bandwidth between the ground and the gateway)
         dish_gateway_link_weight1 = node_delay[0]
-        set_link_properties(net, "s0", "s1", 150, '%ss' % dish_gateway_link_weight1, max_queue_size=switch_queue_size)
+        set_link_properties(
+            net, "s0", "s1", cycle_bw, '%ss' % dish_gateway_link_weight1,
+            max_queue_size=switch_queue_size, jitter_ms=cycle_jitter, loss_pct=cycle_loss
+        )
         dish_gateway_link_weight2 = node_delay[-1]
-        set_link_properties(net, 's%s' % (intermediate_hop_num - 2), 's%s' % (intermediate_hop_num - 1), 150, '%ss' % dish_gateway_link_weight2, max_queue_size=switch_queue_size)
+        set_link_properties(
+            net, 's%s' % (intermediate_hop_num - 2), 's%s' % (intermediate_hop_num - 1), cycle_bw,
+            '%ss' % dish_gateway_link_weight2, max_queue_size=switch_queue_size, jitter_ms=cycle_jitter, loss_pct=cycle_loss
+        )
         # -------------------------------------------------------------------------------------
 
         # -------------------------ROUTING PATH UPDATE PHASE-------------------------------------------
@@ -380,13 +411,19 @@ def update_precomputed_link(link_info_all_cycles, net):
         for current_hop_idx in range(0, len(current_routing_path) - 3):
             # method from https://mailman.stanford.edu/pipermail/mininet-discuss/2013-December/003667.html
             weight = node_delay[current_hop_idx + 1]
-            set_link_properties(net, "s%s" % (current_hop_idx + 1), "s%s" % str(current_hop_idx + 2), bent_pipe_link_bandwidth, '%ss' % weight, max_queue_size=switch_queue_size)
+            set_link_properties(
+                net, "s%s" % (current_hop_idx + 1), "s%s" % str(current_hop_idx + 2),
+                cycle_bw, '%ss' % weight, max_queue_size=switch_queue_size, jitter_ms=cycle_jitter, loss_pct=cycle_loss
+            )
 
         # make sure links connecting extra dummy hops will not create burden for the new path
         for extra_hop_idx in range(len(current_routing_path) - 3, (intermediate_hop_num - 3)):
-            set_link_properties(net, "s%s" % (extra_hop_idx + 1), "s%s" % str(extra_hop_idx + 2), bent_pipe_link_bandwidth, unitialized_bent_pipe_delay, max_queue_size=switch_queue_size)
+            set_link_properties(
+                net, "s%s" % (extra_hop_idx + 1), "s%s" % str(extra_hop_idx + 2),
+                bent_pipe_link_bandwidth, unitialized_bent_pipe_delay,
+                max_queue_size=switch_queue_size, jitter_ms=0.0, loss_pct=0.0
+            )
         # -------------------------------------------------------------------------------------
-
         # sleep for extra time to reach one cycle duration
         tend = time.time()
         sleep_duration = frame_length - (tend - tstart)
@@ -410,7 +447,7 @@ def read_link_info(input_file_name):
     link_info_all_cycles = []
     in_file = open("../precomputed_paths/" + input_file_name, "r")
     for line in in_file:
-        values = line.split("$")
+        values = line.strip().split("$")
         if len(values) < 5:
             cycle_read = literal_eval(values[0])
             link_info_all_cycles.append([cycle_read, "NULL"])
@@ -422,7 +459,19 @@ def read_link_info(input_file_name):
                 intermediate_hop_num = node_num_read
             node_delay_read = literal_eval(values[3])
             delay_sum_read = literal_eval(values[4])
-            link_info_all_cycles.append([cycle_read, routing_path_read, node_num_read, node_delay_read, delay_sum_read])
+            bw_read = float(values[6]) if len(values) > 6 else bent_pipe_link_bandwidth
+            jitter_read = float(values[7]) if len(values) > 7 else 1.0
+            loss_read = float(values[8]) if len(values) > 8 else 0.1
+            link_info_all_cycles.append([
+                cycle_read,
+                routing_path_read,
+                node_num_read,
+                node_delay_read,
+                delay_sum_read,
+                bw_read,
+                jitter_read,
+                loss_read,
+            ])
     in_file.close()
     return link_info_all_cycles
 
