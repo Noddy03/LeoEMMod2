@@ -424,12 +424,64 @@ def update_precomputed_link(link_info_all_cycles, net):
                 max_queue_size=switch_queue_size, jitter_ms=0.0, loss_pct=0.0
             )
         # -------------------------------------------------------------------------------------
-        # sleep for extra time to reach one cycle duration
-        tend = time.time()
-        sleep_duration = frame_length - (tend - tstart)
-        if sleep_duration < 0:
-            sleep_duration = 0
-        time.sleep(sleep_duration)
+        #linear delay current_node_delay  node_delay = link_info_all_cycles[index][3]
+       # -------------------------------------------------------------------------------------
+        nxt = link_info_all_cycles[index + 1] if index + 1 < len(link_info_all_cycles) else None
+        is_hand = nxt[8] if (nxt is not None and len(nxt) > 8) else (
+            link_info_all_cycles[index][8] if len(link_info_all_cycles[index]) > 8 else 0
+        )
+        pause_sec = 0.05 if is_hand == 1 else random.uniform(0.02, 0.05)
+
+        can_interp = (
+            nxt is not None
+            and nxt[1] != "NULL"
+            and isinstance(nxt[3], (list, tuple, numpy.ndarray))
+            and len(nxt[3]) == len(node_delay)
+        )
+
+        steps = 10
+        time_elaps = time.time() - tstart
+        rem_frame = max(0.0, frame_length - time_elaps - pause_sec)
+        step_sleep = rem_frame / steps if steps > 0 else 0.0
+
+        for step in range(steps):
+            frazione = step / steps
+            if can_interp:
+                delay_attuale = [
+                    c + frazione * (n - c)
+                    for c, n in zip(node_delay, nxt[3])
+                ]
+                bw_attuale = cycle_bw + frazione * (nxt[5] - cycle_bw)
+                jitter_attuale = cycle_jitter + frazione * (nxt[6] - cycle_jitter)
+                loss_attuale = cycle_loss + frazione * (nxt[7] - cycle_loss)
+            else:
+                delay_attuale = node_delay
+                bw_attuale = cycle_bw
+                jitter_attuale = cycle_jitter
+                loss_attuale = cycle_loss
+
+            set_link_properties(
+                net, "s0", "s1", bw_attuale, "%ss" % delay_attuale[0],
+                max_queue_size=switch_queue_size, jitter_ms=jitter_attuale, loss_pct=loss_attuale
+            )
+            set_link_properties(
+                net, "s%s" % (intermediate_hop_num - 2), "s%s" % (intermediate_hop_num - 1),
+                bw_attuale, "%ss" % delay_attuale[-1],
+                max_queue_size=switch_queue_size, jitter_ms=jitter_attuale, loss_pct=loss_attuale
+            )
+            for current_hop_idx in range(0, len(current_routing_path) - 3):
+                weight = delay_attuale[current_hop_idx + 1]
+                set_link_properties(
+                    net, "s%s" % (current_hop_idx + 1), "s%s" % str(current_hop_idx + 2),
+                    bw_attuale, "%ss" % weight,
+                    max_queue_size=switch_queue_size, jitter_ms=jitter_attuale, loss_pct=loss_attuale
+                )
+
+            if step_sleep > 0:
+                time.sleep(step_sleep)
+
+        if pause_sec > 0:
+            time.sleep(pause_sec)
     sim_log.close()
 
 topos = { 'mytopo': ( lambda: MyTopo() ) }
@@ -462,6 +514,7 @@ def read_link_info(input_file_name):
             bw_read = float(values[6]) if len(values) > 6 else bent_pipe_link_bandwidth
             jitter_read = float(values[7]) if len(values) > 7 else 1.0
             loss_read = float(values[8]) if len(values) > 8 else 0.1
+            handovers= int(values[9]) if len(values) > 9 else 0
             link_info_all_cycles.append([
                 cycle_read,
                 routing_path_read,
@@ -471,6 +524,7 @@ def read_link_info(input_file_name):
                 bw_read,
                 jitter_read,
                 loss_read,
+                handovers,
             ])
     in_file.close()
     return link_info_all_cycles
