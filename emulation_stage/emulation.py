@@ -204,16 +204,17 @@ def set_link_properties(net, node1, node2, bw, delay, max_queue_size=switch_queu
 
     for intf in (interfaces[0][0], interfaces[0][1]):
         name = intf.name
-        subprocess.run(f"tc qdisc replace dev {name} root handle 1: htb default 10".split(), check=False)
-        subprocess.run(
-            f"tc class replace dev {name} parent 1: classid 1:10 htb rate {bw}mbit ceil {bw}mbit burst {burst} cburst {burst}".split(),
-            check=False,
-        )
-        cmd = (
-            f"tc qdisc replace dev {name} parent 1:10 handle 10: netem "
-            f"delay {delay_ms}ms {netem_jitter} limit {limit_bytes} {netem_loss}"
-        )
-        subprocess.run(" ".join(cmd.split()).split(), check=False)
+        node = intf.node
+        for subcmd in (
+            f"tc qdisc replace dev {name} root handle 1: htb default 10",
+            f"tc class replace dev {name} parent 1: classid 1:10 htb rate {bw}mbit ceil {bw}mbit burst {burst} cburst {burst}",
+            f"tc qdisc replace dev {name} parent 1:10 handle 10: netem delay {delay_ms}ms {netem_jitter} limit {limit_bytes} {netem_loss}",
+        ):
+            clean_cmd = " ".join(subcmd.split())
+            if getattr(node, "inNamespace", False) or node.name.startswith("h"):
+                node.cmd(clean_cmd)
+            else:
+                subprocess.run(clean_cmd.split(), check=False)
 def initialize_link(net):
     # assign a reasonable bandwidth and a negligible delay (since not start yet) to links
     for i in range (intermediate_hop_num - 1):
@@ -541,9 +542,10 @@ def main():
                       ip=REMOTE_CONTROLLER_IP,
                       port=6633)
     print("start the network...")
-    initialize_link(net)
+   
     print("enter Mininet command line stage. here you can do prestage configuration. enter 'exit' to start the simulation")
     net.start()
+    initialize_link(net)
     # enter interactive mode first to allow users to set up measurement tools like iPerf and ping on test hosts
     # e.g., run xterm h1 h2 to spawn the terminals for h1 and h2, and run iperf on them:
     # on host 2: iperf -s -i 0.2
