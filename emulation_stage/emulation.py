@@ -488,6 +488,11 @@ def update_precomputed_link(link_info_all_cycles, net):
 
         if pause_sec > 0:
             time.sleep(pause_sec)
+        final_delays_ms = [round(float(d) * 1000.0, 2) for d in delay_attuale]
+        out(
+            f"cycle={index} (end_interp) | bw={bw_attuale:.2f}Mbps | "
+            f"delay_ms={final_delays_ms} | jitter={jitter_attuale:.2f}ms | loss={loss_attuale:.2f}%"
+        )
     sim_log.close()
 
 topos = { 'mytopo': ( lambda: MyTopo() ) }
