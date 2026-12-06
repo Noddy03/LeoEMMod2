@@ -206,9 +206,10 @@ def set_link_properties(net, node1, node2, bw, delay, max_queue_size=switch_queu
         name = intf.name
         node = intf.node
         for subcmd in (
-            f"tc qdisc replace dev {name} root handle 1: htb default 10",
-            f"tc class replace dev {name} parent 1: classid 1:10 htb rate {bw}mbit ceil {bw}mbit burst {burst} cburst {burst}",
-            f"tc qdisc replace dev {name} parent 1:10 handle 10: netem delay {delay_ms}ms {netem_jitter} limit {limit_bytes} {netem_loss}",
+            f"tc qdisc del dev {name} root",
+            f"tc qdisc add dev {name} root handle 1: htb default 10",
+            f"tc class add dev {name} parent 1: classid 1:10 htb rate {bw}mbit ceil {bw}mbit burst {burst} cburst {burst}",
+            f"tc qdisc add dev {name} parent 1:10 handle 10: netem delay {delay_ms}ms {netem_jitter} limit {limit_bytes} {netem_loss}",
         ):
             clean_cmd = " ".join(subcmd.split())
             if getattr(node, "inNamespace", False) or node.name.startswith("h"):
