@@ -213,9 +213,13 @@ def set_link_properties(net, node1, node2, bw, delay, max_queue_size=switch_queu
         ):
             clean_cmd = " ".join(subcmd.split())
             if getattr(node, "inNamespace", False) or node.name.startswith("h"):
-                node.cmd(clean_cmd)
+                res = node.cmd(clean_cmd)
             else:
-                subprocess.run(clean_cmd.split(), check=False)
+                proc = subprocess.run(clean_cmd.split(), capture_output=True, text=True)
+                res = (proc.stdout or "") + (proc.stderr or "")
+            if res and not subcmd.startswith("tc qdisc del"):
+                if "not supported" in res.lower() or "error" in res.lower() or "rtnetlink" in res.lower():
+                    print(f"[TC ERR on {name}] {clean_cmd} -> {res.strip()}")
 def initialize_link(net):
     # assign a reasonable bandwidth and a negligible delay (since not start yet) to links
     for i in range (intermediate_hop_num - 1):
