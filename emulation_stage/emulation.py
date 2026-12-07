@@ -333,9 +333,11 @@ def update_precomputed_link(link_info_all_cycles, net):
         node_num = link_info_all_cycles[index][2]
         node_delay = link_info_all_cycles[index][3]
         delay_sum = link_info_all_cycles[index][4]
-        cycle_bw = link_info_all_cycles[index][5] if len(link_info_all_cycles[index]) > 5 else bent_pipe_link_bandwidth
-        cycle_jitter = link_info_all_cycles[index][6] if len(link_info_all_cycles[index]) > 6 else 1.0
-        cycle_loss = link_info_all_cycles[index][7] if len(link_info_all_cycles[index]) > 7 else 0.1
+        min_el=link_info_all_cycles[index][5] 
+        cycle_bw = link_info_all_cycles[index][6] if len(link_info_all_cycles[index]) > 6 else bent_pipe_link_bandwidth
+        cycle_jitter = link_info_all_cycles[index][7] if len(link_info_all_cycles[index]) > 7 else 1.0
+        cycle_loss = link_info_all_cycles[index][8] if len(link_info_all_cycles[index]) > 8 else 0.1
+       
         net.configLinkStatus('s0', 's1', 'up')
 
         # update the topology (i.e. routing path) accordingly
@@ -433,8 +435,8 @@ def update_precomputed_link(link_info_all_cycles, net):
         #linear delay current_node_delay  node_delay = link_info_all_cycles[index][3]
        # -------------------------------------------------------------------------------------
         nxt = link_info_all_cycles[index + 1] if index + 1 < len(link_info_all_cycles) else None
-        is_hand = nxt[8] if (nxt is not None and len(nxt) > 8) else (
-            link_info_all_cycles[index][8] if len(link_info_all_cycles[index]) > 8 else 0
+        is_hand = nxt[9] if (nxt is not None and len(nxt) > 9) else (
+            link_info_all_cycles[index][9] if len(link_info_all_cycles[index]) > 9 else 0
         )
         pause_sec = 0.05 if is_hand == 1 else random.uniform(0.02, 0.05)
 
@@ -457,9 +459,9 @@ def update_precomputed_link(link_info_all_cycles, net):
                     c + frazione * (n - c)
                     for c, n in zip(node_delay, nxt[3])
                 ]
-                bw_attuale = cycle_bw + frazione * (nxt[5] - cycle_bw)
-                jitter_attuale = cycle_jitter + frazione * (nxt[6] - cycle_jitter)
-                loss_attuale = cycle_loss + frazione * (nxt[7] - cycle_loss)
+                bw_attuale = cycle_bw + frazione * (nxt[6] - cycle_bw)
+                jitter_attuale = cycle_jitter + frazione * (nxt[7] - cycle_jitter)
+                loss_attuale = cycle_loss + frazione * (nxt[8] - cycle_loss)
             else:
                 delay_attuale = node_delay
                 bw_attuale = cycle_bw
@@ -490,7 +492,7 @@ def update_precomputed_link(link_info_all_cycles, net):
             time.sleep(pause_sec)
         final_delays_ms = [round(float(d) * 1000.0, 2) for d in delay_attuale]
         out(
-            f"cycle={index} (end_interp) | bw={bw_attuale:.2f}Mbps | "
+            f"cycle={index} (end_interp) | elevation={float(min_el):.2f}degrees | bw={bw_attuale:.2f}Mbps | "
             f"delay_ms={final_delays_ms} | jitter={jitter_attuale:.2f}ms | loss={loss_attuale:.2f}%"
         )
     sim_log.close()
@@ -522,6 +524,7 @@ def read_link_info(input_file_name):
                 intermediate_hop_num = node_num_read
             node_delay_read = literal_eval(values[3])
             delay_sum_read = literal_eval(values[4])
+            min_elevation= literal_eval(values[5])
             bw_read = float(values[6]) if len(values) > 6 else bent_pipe_link_bandwidth
             jitter_read = float(values[7]) if len(values) > 7 else 1.0
             loss_read = float(values[8]) if len(values) > 8 else 0.1
@@ -532,6 +535,7 @@ def read_link_info(input_file_name):
                 node_num_read,
                 node_delay_read,
                 delay_sum_read,
+                min_elevation,
                 bw_read,
                 jitter_read,
                 loss_read,
