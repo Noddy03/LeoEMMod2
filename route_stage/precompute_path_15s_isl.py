@@ -59,9 +59,12 @@ counter2 = 0
 # previously used gateway satellites
 test_1_gateway_pervious = [math.inf, -1]
 test_2_gateway_pervious = [math.inf, -1]
+prew_g1=-1
+prew_g2=-1
 # what satellites are currently covering user 1 and user 2
 satellites_in_view1 = []
 satellites_in_view2 = []
+HANDOVER_DELAY=0.03
 
 L = getCoverageLimitL(elevation, depression, 550 * 10 ** 3)
 # start generating the desired path between two test locations
@@ -144,7 +147,7 @@ for current_cycle in range(1, cycles + 1):
                 test_1_gateway = min_test_1_gateway
                 test_2_gateway = min_test_2_gateway
                 counter1 = 15
-                counter2 = 15
+                
         
         # if the two selected gateways still cannot form a valid routing path, check if we can use another less optimal (further) gateway combination
         if not pathExists(test_1_gateway[1], test_2_gateway[1], G):
@@ -167,8 +170,18 @@ for current_cycle in range(1, cycles + 1):
         print("gw1:", test_1_gateway[1])
         print("gw2:", test_2_gateway[1])
         # some updates
+        #counters for the handovers
+        ho1=0
+        ho2=0
+        #check if handover happenned 
+        if test_1_gateway_pervious[1]!= -1 and test_1_gateway_pervious[1]!=test_1_gateway[1]:
+            ho1=1
+        if test_2_gateway_pervious[1]!= -1 and test_2_gateway_pervious[1] !=test_2_gateway[1]:
+            ho2=1
+        # some updates
         test_1_gateway_pervious = test_1_gateway
         test_2_gateway_pervious = test_2_gateway
+        if counter1 == 15:
         if counter1 == 15:
             counter1 = 0
         else:
@@ -191,8 +204,31 @@ for current_cycle in range(1, cycles + 1):
         routing_path.insert(0, -1)
         routing_path.append(-2)
         delay_sum = sum(node_delay)
+        if ho1==ho2==1: 
+            delay_sum+= 2*HANDOVER_DELAY
+            node_delay[0]+=2*HANDOVER_DELAY
+        else:
+            if ho1==1 or ho2==1: 
+                delay_sum+=HANDOVER_DELAY
+                node_delay[0]+=HANDOVER_DELAY
+        is_handover= (ho1==1) or (ho2==1) 
+        ho1=0
+        ho2=0 
         node_num += 2
         node_nums.append(node_num)
+        
+        gw1_id = test_1_gateway[1]
+        gw2_id = test_2_gateway[1]
+        gw1_cbf = (cbf_positions[gw1_id][0][0][current_cycle - 1], cbf_positions[gw1_id][0][1][current_cycle - 1], cbf_positions[gw1_id][0][2][current_cycle - 1])
+        gw2_cbf = (cbf_positions[gw2_id][0][0][current_cycle - 1], cbf_positions[gw2_id][0][1][current_cycle - 1], cbf_positions[gw2_id][0][2][current_cycle - 1])
+        # Calcola l'elevazione su entrambi i lati e prendi il valore peggiore (minimo)
+        el1 = elangle(test_1_cbf, gw1_cbf)
+        el2 = elangle(test_2_cbf, gw2_cbf)
+        min_el = min(el1, el2)
+        angle_norm = normalization(min_el, elevation)
+        bw_mbps, jitter_ms, loss_pct = channel_paragrams(angle_norm, is_handover)
+        prew_g1 = gw1_id
+        prew_g2 = gw2_id
         output_file.write(str(current_cycle))
         output_file.write("$")
         output_file.write(str(routing_path))
@@ -202,14 +238,16 @@ for current_cycle in range(1, cycles + 1):
         output_file.write(str(node_delay))
         output_file.write("$")
         output_file.write(str(delay_sum))
+        output_file.write(f"${round(min_el, 2)}${bw_mbps}${jitter_ms}${loss_pct}${int(is_handover)}")
         output_file.write("\n")
     except nx.exception.NetworkXNoPath:
         no_path_cycle_num += 1
+        prew_g1=-1
+        prew_g2=-1
         output_file.write(str(current_cycle))
         output_file.write("$")
         output_file.write("NULL")
         output_file.write("\n")
-    
 output_file.close()
 print("max number of hops needed is %s" % str(max(node_nums)))
 print("percentage of time there is no route: %s" % str(no_path_cycle_num / float(cycles)))
